@@ -99,6 +99,7 @@ public:
 
 	virtual void SetRawState(ControlDeviceState state);
 	virtual ControlDeviceState GetRawState();
+	void UpdateStateBuffer() { RefreshStateBuffer(); }
 
 	virtual void InternalDrawController(InputHud& hud) {}
 	virtual void DrawController(InputHud& hud);
