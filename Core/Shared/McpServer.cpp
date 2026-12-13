@@ -531,7 +531,7 @@ void McpServer::ExecutePendingIntentions()
 								ControlDeviceState state;
 								state.State.push_back((uint8_t)(_coreState.stickyInputButtons & 0xFF));
 								controller->SetRawState(state);
-								controller->RefreshStateBuffer();
+								controller->UpdateStateBuffer();
 							}
 						}
 					}
@@ -1319,7 +1319,7 @@ std::string McpServer::ExecScanVariablesInternal(McpTypedCommand& cmd)
 			ControlDeviceState state;
 			state.State.push_back((uint8_t)(buttonMask & 0xFF));
 			controller->SetRawState(state);
-			controller->RefreshStateBuffer();
+			controller->UpdateStateBuffer();
 		}
 
 		for(int f = 0; f < frames; f++) {
@@ -1328,7 +1328,7 @@ std::string McpServer::ExecScanVariablesInternal(McpTypedCommand& cmd)
 				ControlDeviceState state;
 				state.State.push_back((uint8_t)(buttonMask & 0xFF));
 				controller->SetRawState(state);
-				controller->RefreshStateBuffer();
+				controller->UpdateStateBuffer();
 			}
 			console->RunFrame();
 		}
@@ -1338,7 +1338,7 @@ std::string McpServer::ExecScanVariablesInternal(McpTypedCommand& cmd)
 			ControlDeviceState state;
 			state.State.push_back(0);
 			controller->SetRawState(state);
-			controller->RefreshStateBuffer();
+			controller->UpdateStateBuffer();
 		}
 
 		// Snapshot after and diff
@@ -1561,6 +1561,6 @@ bool McpServer::SetInput(BaseControlDevice* device)
 	ControlDeviceState state;
 	state.State.push_back((uint8_t)(_coreState.stickyInputButtons & 0xFF));
 	device->SetRawState(state);
-	device->RefreshStateBuffer();
+	device->UpdateStateBuffer();
 	return true;
 }
