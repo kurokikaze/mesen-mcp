@@ -1208,7 +1208,7 @@ std::string McpServer::ExecGetTrace(McpTypedCommand& cmd)
 			// Minimal format: just the disassembly. PC + cycle come from
 			// TraceRow.ProgramCounter and ByteCode separately.
 			const char* fmt = "[Disassembly]";
-			strncpy(opts.Format, fmt, sizeof(opts.Format) - 1);
+			memcpy(opts.Format, fmt, strlen(fmt) + 1);
 			logger->SetOptions(opts);
 			_coreState.traceEnabled = true;
 		}
