@@ -27,9 +27,10 @@
 
 #include <sstream>
 #include <algorithm>
+#include <cctype>
 
 // ============================================================================
-// JSON helpers — TCP thread only, core thread never calls these
+// JSON helpers — HTTP thread only, core thread never calls these
 // ============================================================================
 
 std::string McpServer::ExtractString(const std::string& json, const std::string& key)
@@ -179,15 +180,16 @@ void McpServer::Stop()
 }
 
 // ============================================================================
-// TCP Listen Loop — runs on its own thread
+// HTTP Listen Loop — runs on its own thread
 // ============================================================================
 
 void McpServer::ListenLoop()
 {
 	_listener.reset(new Socket());
 	_listener->SetBlocking(true);
-	_listener->Bind(_port);
+	_listener->Bind(_port, true);
 	_listener->Listen(5);
+	if(_listener->ConnectionError()) return;
 
 	while(!_stop) {
 		std::unique_ptr<Socket> client = _listener->Accept();
@@ -201,40 +203,114 @@ void McpServer::ListenLoop()
 void McpServer::HandleClient(std::unique_ptr<Socket> client)
 {
 	std::string buffer;
+	constexpr size_t maxHeaderSize = 16384;
+	constexpr size_t maxBodySize = 1024 * 1024;
+	const size_t headerEndLength = 4;
 	char chunk[4096];
+	size_t headerEnd = std::string::npos;
 
-	int received = client->Recv(chunk, sizeof(chunk) - 1, 0);
-	if(received <= 0) return;
-
-	chunk[received] = '\0';
-	buffer += chunk;
-
-	// Look for complete line (newline-delimited JSON)
-	size_t nlPos = buffer.find('\n');
-	if(nlPos == std::string::npos) {
-		// Incomplete message - send error and close
-		std::string err = ErrorResponse(0, "incomplete request") + "\n";
-		client->Send((char*)err.c_str(), (int)err.size(), 0);
+	while(headerEnd == std::string::npos) {
+		if(buffer.size() >= maxHeaderSize) {
+			std::string response = "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+			client->Send(&response[0], (int)response.size(), 0);
+			return;
+		}
+		int received = client->Recv(chunk, sizeof(chunk), 0);
+		if(received <= 0) return;
+		buffer.append(chunk, received);
+		headerEnd = buffer.find("\r\n\r\n");
+	}
+	if(headerEnd > maxHeaderSize) {
+		std::string response = "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+		client->Send(&response[0], (int)response.size(), 0);
 		return;
 	}
 
-	std::string line = buffer.substr(0, nlPos);
-	if(!line.empty() && line.back() == '\r') line.pop_back();
-	if(line.empty()) {
-		std::string err = ErrorResponse(0, "empty request") + "\n";
-		client->Send((char*)err.c_str(), (int)err.size(), 0);
+	auto sendHttpResponse = [&client](int status, const char* reason, const std::string& body) {
+		std::string response = "HTTP/1.1 " + std::to_string(status) + " " + reason +
+			"\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) +
+			"\r\nConnection: close\r\n\r\n" + body;
+		client->Send(&response[0], (int)response.size(), 0);
+	};
+
+	std::string headers = buffer.substr(0, headerEnd);
+	std::istringstream headerStream(headers);
+	std::string requestLine;
+	std::getline(headerStream, requestLine);
+	if(!requestLine.empty() && requestLine.back() == '\r') requestLine.pop_back();
+	std::istringstream requestLineStream(requestLine);
+	std::string method, target, version;
+	requestLineStream >> method >> target >> version;
+	if(method.empty() || target.empty() || (version != "HTTP/1.1" && version != "HTTP/1.0")) {
+		sendHttpResponse(400, "Bad Request", ErrorResponse(0, "invalid HTTP request"));
+		return;
+	}
+	if(method != "POST") {
+		sendHttpResponse(405, "Method Not Allowed", ErrorResponse(0, "POST required"));
+		return;
+	}
+	if(target != "/mcp") {
+		sendHttpResponse(404, "Not Found", ErrorResponse(0, "endpoint not found"));
 		return;
 	}
 
-	// Parse JSON into typed command (TCP thread does ALL parsing)
-	auto cmd = ParseCommand(line);
+	size_t contentLength = std::string::npos;
+	std::string headerLine;
+	while(std::getline(headerStream, headerLine)) {
+		if(!headerLine.empty() && headerLine.back() == '\r') headerLine.pop_back();
+		size_t colon = headerLine.find(':');
+		if(colon == std::string::npos) continue;
+
+		std::string name = headerLine.substr(0, colon);
+		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+		std::string value = headerLine.substr(colon + 1);
+		size_t first = value.find_first_not_of(" \t");
+		value = first == std::string::npos ? "" : value.substr(first);
+
+		if(name == "content-length") {
+			if(value.empty()) {
+				sendHttpResponse(400, "Bad Request", ErrorResponse(0, "invalid content length"));
+				return;
+			}
+			size_t parsedLength = 0;
+			for(char c : value) {
+				if(c < '0' || c > '9' || parsedLength > (maxBodySize - (size_t)(c - '0')) / 10) {
+					sendHttpResponse(413, "Payload Too Large", ErrorResponse(0, "invalid or oversized content length"));
+					return;
+				}
+				parsedLength = parsedLength * 10 + (size_t)(c - '0');
+			}
+			contentLength = parsedLength;
+		} else if(name == "transfer-encoding") {
+			sendHttpResponse(501, "Not Implemented", ErrorResponse(0, "transfer encoding is not supported"));
+			return;
+		}
+	}
+	if(contentLength == std::string::npos) {
+		sendHttpResponse(411, "Length Required", ErrorResponse(0, "content length required"));
+		return;
+	}
+	if(contentLength == 0) {
+		sendHttpResponse(400, "Bad Request", ErrorResponse(0, "empty request body"));
+		return;
+	}
+
+	size_t bodyStart = headerEnd + headerEndLength;
+	while(buffer.size() - bodyStart < contentLength) {
+		int received = client->Recv(chunk, sizeof(chunk), 0);
+		if(received <= 0) return;
+		buffer.append(chunk, received);
+	}
+	std::string body = buffer.substr(bodyStart, contentLength);
+
+	// Parse the JSON command body on the HTTP thread; the core thread only sees typed commands.
+	auto cmd = ParseCommand(body);
 	if(!cmd) {
-		std::string err = ErrorResponse(0, "invalid command") + "\n";
-		client->Send((char*)err.c_str(), (int)err.size(), 0);
+		sendHttpResponse(400, "Bad Request", ErrorResponse(0, "invalid command"));
 		return;
 	}
 
-	// Dual-path routing: execute directly on TCP thread when debugger is stopped
+	// Dual-path routing: execute directly on the HTTP thread when debugger is stopped
 	std::string response;
 	if(CanExecuteDirect(cmd->type)) {
 		response = ExecuteCommandDirect(*cmd);
@@ -249,8 +325,7 @@ void McpServer::HandleClient(std::unique_ptr<Socket> client)
 		response = cmd->WaitForResponse();
 	}
 
-	response += "\n";
-	client->Send((char*)response.c_str(), (int)response.size(), 0);
+	sendHttpResponse(200, "OK", response);
 
 	// Socket closes automatically when client goes out of scope
 }
@@ -1015,7 +1090,7 @@ std::string McpServer::ExecStepInstruction(McpTypedCommand& cmd)
 
 std::string McpServer::ExecStepInstructionDirect(McpTypedCommand& cmd)
 {
-	// TCP thread path: debugger is already stopped, we can call Step directly
+	// HTTP thread path: debugger is already stopped, we can call Step directly
 	if(_coreState.phase != EmuPhase::Running) {
 		return ErrorResponse(cmd.id, "emulator not running");
 	}
@@ -1058,7 +1133,7 @@ std::string McpServer::ExecStepInstructionDirect(McpTypedCommand& cmd)
 
 std::string McpServer::ExecStepFrameDirect(McpTypedCommand& cmd)
 {
-	// TCP thread path: debugger is already stopped (e.g. after a BP hit).
+	// HTTP thread path: debugger is already stopped (e.g. after a BP hit).
 	// Use dbg->Step(PpuFrame) so the emu thread runs N frames with normal
 	// rendering, then re-enters SleepUntilResume. This is what F8 does in
 	// the native UI — and crucially, it keeps the window alive (no black
@@ -1252,7 +1327,7 @@ std::string McpServer::ExecGetTrace(McpTypedCommand& cmd)
 }
 
 // ============================================================================
-// Native Analysis Commands — run entirely in emu thread, zero TCP round-trips
+// Native Analysis Commands — run entirely in emu thread, zero HTTP round-trips
 // ============================================================================
 
 std::string McpServer::ExecScanVariablesInternal(McpTypedCommand& cmd)

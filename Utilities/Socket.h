@@ -25,7 +25,7 @@ public:
 	void Close();
 	bool ConnectionError();
 
-	void Bind(uint16_t port);
+	void Bind(uint16_t port, bool loopbackOnly = false);
 	bool Connect(const char* hostname, uint16_t port);
 	void Listen(int backlog);
 	unique_ptr<Socket> Accept();
