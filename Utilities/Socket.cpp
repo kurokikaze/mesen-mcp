@@ -123,14 +123,15 @@ bool Socket::ConnectionError()
 	return _connectionError;
 }
 
-void Socket::Bind(uint16_t port)
+void Socket::Bind(uint16_t port, bool loopbackOnly)
 {
 	SOCKADDR_IN serverInf;
+	memset(&serverInf, 0, sizeof(serverInf));
 	serverInf.sin_family = AF_INET;
-	serverInf.sin_addr.s_addr = INADDR_ANY;
+	serverInf.sin_addr.s_addr = htonl(loopbackOnly ? INADDR_LOOPBACK : INADDR_ANY);
 	serverInf.sin_port = htons(port);
 
-	if(UPnPPortMapper::AddNATPortMapping(port, port, IPProtocol::TCP)) {
+	if(!loopbackOnly && UPnPPortMapper::AddNATPortMapping(port, port, IPProtocol::TCP)) {
 		_UPnPPort = port;
 	}
 

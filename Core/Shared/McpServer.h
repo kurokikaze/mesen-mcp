@@ -65,7 +65,7 @@ struct McpTypedCommand {
 	bool enabled = false;        // set_write_log: toggle / get_write_log: drain flag
 	int speed = 100;             // set_speed: 0=unlimited, 100=normal, up to 5000
 
-	// Response channel: core sets, TCP thread waits (hard 30s timeout)
+	// Response channel: core sets, HTTP thread waits (hard 30s timeout)
 	std::string response;
 	bool responseReady = false;
 	std::mutex mutex;
@@ -116,14 +116,14 @@ private:
 	std::atomic<bool> _stop;
 	uint16_t _port;
 
-	// Command queue: TCP thread enqueues, core thread drains
+	// Command queue: HTTP thread enqueues, core thread drains
 	std::mutex _queueMutex;
 	std::queue<std::shared_ptr<McpTypedCommand>> _commandQueue;
 
 	McpCoreState _coreState;
 	bool _inputProviderRegistered = false;
 
-	// TCP thread only
+	// HTTP thread only
 	void ListenLoop();
 	void HandleClient(std::unique_ptr<Socket> client);
 	std::shared_ptr<McpTypedCommand> ParseCommand(const std::string& json);
@@ -131,7 +131,7 @@ private:
 	static int ExtractInt(const std::string& json, const std::string& key, int defaultVal = 0);
 	static std::string ExtractJsonArray(const std::string& json, const std::string& key);
 
-	// Dual-path execution: direct on TCP thread when debugger is stopped
+	// Dual-path execution: direct on HTTP thread when debugger is stopped
 	bool CanExecuteDirect(McpCommandType type);
 	std::string ExecuteCommandDirect(McpTypedCommand& cmd);
 

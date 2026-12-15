@@ -31,6 +31,18 @@ Let's try building this.
 
 See [COMPILING.md](COMPILING.md)
 
+## MCP HTTP endpoint
+
+Mesen exposes its MCP control commands over HTTP at `http://127.0.0.1:12345/mcp`. Send a JSON command in the request body using `POST`; the command and response JSON format is unchanged. For example:
+
+```sh
+curl -X POST http://127.0.0.1:12345/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"method":"get_state","id":1}'
+```
+
+The endpoint listens on loopback only and accepts request bodies up to 1 MiB.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md)
